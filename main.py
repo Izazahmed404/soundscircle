@@ -1,3 +1,4 @@
+import logging
 import os
 import re
 
@@ -5,9 +6,11 @@ import yt_dlp
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
+from services.open_audio import OpenAudioCatalogError, get_open_home_tracks, search_open_audio
 from services.youtube import get_home_sections, get_video_metadata, search_youtube
 
 app = FastAPI()
+logger = logging.getLogger(__name__)
 
 allowed_origins = os.getenv("CORS_ORIGINS", "*").split(",")
 app.add_middleware(
@@ -27,9 +30,15 @@ def health() -> dict[str, str]:
 @app.get("/api/home")
 def home() -> dict[str, list]:
     try:
-        return get_home_sections()
+        sections = get_home_sections()
     except yt_dlp.utils.DownloadError as error:
         raise HTTPException(status_code=503, detail="Home recommendations are temporarily unavailable") from error
+
+    try:
+        sections["quickPicks"].extend(get_open_home_tracks())
+    except OpenAudioCatalogError as error:
+        logger.warning("Internet Archive home catalog is unavailable: %s", error)
+    return sections
 
 
 @app.get("/api/search")
@@ -38,12 +47,22 @@ def search(q: str = Query(..., min_length=1), limit: int = Query(15, ge=1, le=50
     if not query:
         raise HTTPException(status_code=400, detail="Search query must not be empty")
 
+    youtube_tracks = []
+    youtube_error = None
     try:
-        tracks = search_youtube(query, limit)
+        youtube_tracks = search_youtube(query, limit)
     except yt_dlp.utils.DownloadError as error:
-        raise HTTPException(status_code=400, detail="YouTube search failed") from error
+        youtube_error = error
 
-    return {"tracks": tracks}
+    try:
+        open_tracks = search_open_audio(query, min(limit, 8))
+    except OpenAudioCatalogError as error:
+        logger.warning("Internet Archive search is unavailable: %s", error)
+        open_tracks = []
+
+    if youtube_error and not open_tracks:
+        raise HTTPException(status_code=400, detail="YouTube search failed") from youtube_error
+    return {"tracks": [*youtube_tracks, *open_tracks]}
 
 
 @app.get("/api/stream/{video_id}")
