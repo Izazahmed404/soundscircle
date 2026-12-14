@@ -35,7 +35,7 @@ def home() -> dict[str, list]:
         raise HTTPException(status_code=503, detail="Home recommendations are temporarily unavailable") from error
 
     try:
-        sections["quickPicks"].extend(get_open_home_tracks())
+        sections["quickPicks"] = get_open_home_tracks() + sections["quickPicks"]
     except OpenAudioCatalogError as error:
         logger.warning("Internet Archive home catalog is unavailable: %s", error)
     return sections
@@ -62,7 +62,7 @@ def search(q: str = Query(..., min_length=1), limit: int = Query(15, ge=1, le=50
 
     if youtube_error and not open_tracks:
         raise HTTPException(status_code=400, detail="YouTube search failed") from youtube_error
-    return {"tracks": [*youtube_tracks, *open_tracks]}
+    return {"tracks": [*open_tracks, *youtube_tracks]}
 
 
 @app.get("/api/stream/{video_id}")
